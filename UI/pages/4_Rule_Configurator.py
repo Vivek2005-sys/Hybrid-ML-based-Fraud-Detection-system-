@@ -30,9 +30,14 @@ st.markdown("""
 st.title("⚡ Rules Studio")
 st.caption("Define and manage business rules for fraud detection using condition groups.")
 
+def get_db_url():
+    if "DATABASE_URL" in st.secrets:
+        return st.secrets["DATABASE_URL"]
+    return os.getenv("DATABASE_URL", "postgresql+psycopg2://fraud_user:securepassword@localhost:5433/fraud_db")
+
 @st.cache_resource
 def get_engine():
-    return create_engine(os.getenv("DATABASE_URL", "postgresql+psycopg2://fraud_user:securepassword@localhost:5433/fraud_db"))
+    return create_engine(get_db_url())
 
 engine = get_engine()
 

@@ -106,9 +106,14 @@ st.markdown("""
 st.markdown("<div class='main-header'>Model Management</div>", unsafe_allow_html=True)
 st.markdown("<div class='sub-header'>Continuous dynamic retraining and pipeline orchestration for the Champion XGBoost fraud model.</div>", unsafe_allow_html=True)
 
+def get_db_url():
+    if "DATABASE_URL" in st.secrets:
+        return st.secrets["DATABASE_URL"]
+    return os.getenv("DATABASE_URL", "postgresql+psycopg2://fraud_user:securepassword@db:5432/fraud_db")
+
 @st.cache_resource
 def get_engine():
-    return create_engine(os.getenv("DATABASE_URL", "postgresql+psycopg2://fraud_user:securepassword@db:5432/fraud_db"))
+    return create_engine(get_db_url())
 
 engine = get_engine()
 

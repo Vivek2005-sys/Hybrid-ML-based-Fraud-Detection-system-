@@ -34,9 +34,14 @@ with col_h2:
     st.write("")
     status_filter = st.selectbox("Status Filter", ["Pending (OPEN/CLAIMED)", "Resolved (CLOSED)", "All Cases"])
 
+def get_db_url():
+    if "DATABASE_URL" in st.secrets:
+        return st.secrets["DATABASE_URL"]
+    return os.getenv("DATABASE_URL", "postgresql+psycopg2://fraud_user:securepassword@localhost:5433/fraud_db")
+
 @st.cache_resource
 def get_engine():
-    return create_engine(os.getenv("DATABASE_URL", "postgresql+psycopg2://fraud_user:securepassword@localhost:5433/fraud_db"))
+    return create_engine(get_db_url())
 
 def get_cases():
     engine = get_engine()
