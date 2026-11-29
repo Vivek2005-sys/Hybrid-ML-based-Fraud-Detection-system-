@@ -129,14 +129,26 @@ def get_source_metrics():
 
 hist_count, live_count = get_source_metrics()
 
-# Fetch Model Metadata from FastAPI
+# Fetch Model Metadata from FastAPI or local fallback
 meta = {}
 try:
-    resp = requests.get("http://api:8000/model_metadata", timeout=5)
+    api_url = os.getenv("API_URL", "http://api:8000")
+    resp = requests.get(f"{api_url}/model_metadata", timeout=2)
     if resp.status_code == 200 and resp.json().get("data"):
         meta = resp.json()["data"]
 except Exception:
     pass
+
+# Fallback to ml_features/model_metadata.json if FastAPI is remote/offline
+if not meta:
+    try:
+        import json
+        meta_path = os.path.join(os.path.dirname(__file__), "..", "..", "ml_features", "model_metadata.json")
+        if os.path.exists(meta_path):
+            with open(meta_path, "r") as f:
+                meta = json.load(f)
+    except Exception:
+        pass
 
 col_left, col_right = st.columns([1.1, 1])
 
