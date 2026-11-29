@@ -1,50 +1,51 @@
 {
   "info": {
     "_postman_id": "38bd86ba-9d79-41d9-bdfd-babd0ada1df0",
-    "name": "Fraud Detection API",
-    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
-    "_exporter_id": "38001612",
-    "_collection_link": "https://go.postman.co/collection/38001612-38bd86ba-9d79-41d9-bdfd-babd0ada1df0?source=collection_link"
+    "name": "FraudShield AI - Real-Time Fraud Prevention API",
+    "description": "Postman collection for testing FraudShield AI scoring engine, customer management, feature computation, and model lifecycle endpoints.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
     {
-      "name": "Fraud Detection API",
+      "name": "System & Health",
       "item": [
         {
-          "name": "Root (System Status)",
-          "protocolProfileBehavior": {
-            "followRedirects": true,
-            "disableUrlEncoding": false,
-            "disableCookies": false
-          },
+          "name": "System Root (Health Check)",
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "http://127.0.0.1:8000//",
+              "raw": "http://127.0.0.1:8000/",
               "protocol": "http",
-              "host": [
-                "127",
-                "0",
-                "0",
-                "1"
-              ],
+              "host": ["127", "0", "0", "1"],
               "port": "8000",
-              "path": [
-                "",
-                ""
-              ]
+              "path": [""]
             }
           },
           "response": []
         },
         {
-          "name": "Create Customer",
-          "protocolProfileBehavior": {
-            "followRedirects": true,
-            "disableUrlEncoding": false,
-            "disableCookies": false
+          "name": "Model Metadata & Feature Schema",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://127.0.0.1:8000/model_metadata",
+              "protocol": "http",
+              "host": ["127", "0", "0", "1"],
+              "port": "8000",
+              "path": ["model_metadata"]
+            }
           },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Fraud Scoring Engine",
+      "item": [
+        {
+          "name": "Score Transaction (Dual-Signal Arbitration)",
           "request": {
             "method": "POST",
             "header": [
@@ -55,92 +56,152 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n\t\"id\": 200,\n\t\"email\": \"vivekpuspalak79@gmail.com\",\n\t\"phone_number\": \"90292585409\",\n\t\"primary_city\": \"Lisatown\",\n\t\"account_creation_date\": \"2026-08-01T22:34:14.575222\",\n\t\"persona_type\": \"Daily Spender\",\n\t\"is_vpn_user\": true,\n\t\"last_name\": \"puspalak\",\n\t\"first_name\": \"vivek\",\n\t\"date_of_birth\": \"1959-06-27\",\n\t\"primary_state\": \"maharashtra\",\n\t\"usual_login_device\": \"Samsung Galaxy S23\"\n}",
+              "raw": "{\n  \"customer_id\": 6012,\n  \"amount\": 75000.0,\n  \"txn_type\": \"UPI\",\n  \"merchant\": \"Luxury Jewelers\",\n  \"merchant_category\": \"Luxury Goods\",\n  \"is_active_vpn\": true,\n  \"is_international\": false,\n  \"transaction_date\": \"2026-11-29T02:30:00\"\n}",
               "options": {
                 "raw": {
-                  "language": "text"
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://127.0.0.1:8000/score",
+              "protocol": "http",
+              "host": ["127", "0", "0", "1"],
+              "port": "8000",
+              "path": ["score"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Score Transaction - Legitimate Low Risk",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": 9500,\n  \"amount\": 450.0,\n  \"txn_type\": \"UPI\",\n  \"merchant\": \"Local Grocery Store\",\n  \"merchant_category\": \"Grocery\",\n  \"is_active_vpn\": false,\n  \"is_international\": false,\n  \"transaction_date\": \"2026-11-29T14:15:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://127.0.0.1:8000/score",
+              "protocol": "http",
+              "host": ["127", "0", "0", "1"],
+              "port": "8000",
+              "path": ["score"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Score Transaction - High Value International Wire",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customer_id\": 4444,\n  \"amount\": 350000.0,\n  \"txn_type\": \"Wire Transfer\",\n  \"merchant\": \"Offshore Holdings Corp\",\n  \"merchant_category\": \"Financial Services\",\n  \"is_active_vpn\": true,\n  \"is_international\": true,\n  \"transaction_date\": \"2026-11-29T03:45:00\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://127.0.0.1:8000/score",
+              "protocol": "http",
+              "host": ["127", "0", "0", "1"],
+              "port": "8000",
+              "path": ["score"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Customers",
+      "item": [
+        {
+          "name": "Create Customer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"first_name\": \"Vivek\",\n  \"last_name\": \"Puspalak\",\n  \"email\": \"vivekpuspalak79@gmail.com\",\n  \"phone_number\": \"+919029258540\",\n  \"date_of_birth\": \"1998-06-27\",\n  \"city\": \"Mumbai\",\n  \"state\": \"Maharashtra\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
                 }
               }
             },
             "url": {
               "raw": "http://127.0.0.1:8000/customers",
               "protocol": "http",
-              "host": [
-                "127",
-                "0",
-                "0",
-                "1"
-              ],
+              "host": ["127", "0", "0", "1"],
               "port": "8000",
-              "path": [
-                "customers"
-              ]
+              "path": ["customers"]
             }
           },
           "response": []
         },
         {
           "name": "Get All Customers",
-          "protocolProfileBehavior": {
-            "followRedirects": true,
-            "disableUrlEncoding": false,
-            "disableCookies": false
-          },
           "request": {
             "method": "GET",
             "header": [],
             "url": {
               "raw": "http://127.0.0.1:8000/customers",
               "protocol": "http",
-              "host": [
-                "127",
-                "0",
-                "0",
-                "1"
-              ],
+              "host": ["127", "0", "0", "1"],
               "port": "8000",
-              "path": [
-                "customers"
-              ]
+              "path": ["customers"]
             }
           },
           "response": []
         },
         {
           "name": "Delete Customer",
-          "protocolProfileBehavior": {
-            "followRedirects": true,
-            "disableUrlEncoding": false,
-            "disableCookies": false
-          },
           "request": {
             "method": "DELETE",
             "header": [],
             "url": {
               "raw": "http://127.0.0.1:8000/customers/1",
               "protocol": "http",
-              "host": [
-                "127",
-                "0",
-                "0",
-                "1"
-              ],
+              "host": ["127", "0", "0", "1"],
               "port": "8000",
-              "path": [
-                "customers",
-                "1"
-              ]
+              "path": ["customers", "1"]
             }
           },
           "response": []
-        },
+        }
+      ]
+    },
+    {
+      "name": "Transactions History",
+      "item": [
         {
-          "name": "Send Transaction",
-          "protocolProfileBehavior": {
-            "followRedirects": true,
-            "disableUrlEncoding": false,
-            "disableCookies": false
-          },
+          "name": "Record Raw Transaction",
           "request": {
             "method": "POST",
             "header": [
@@ -151,59 +212,104 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"customer_id\": 6012,\n  \"amount\" :100000,\n  \"txn_type\":\"UPI\",\n  \"merchant_category\": \"Luxury Goods\",\n  \"is_active_vpn\": false,\n  \"is_international\": false,\n\t\"transaction_date\":\"2026-09-19 18:00:00\"\n}",
+              "raw": "{\n  \"customer_id\": 6012,\n  \"amount\": 5000.0,\n  \"txn_type\": \"POS\",\n  \"merchant\": \"Electronics Retailer\",\n  \"merchant_category\": \"Electronics\",\n  \"is_active_vpn\": false,\n  \"is_international\": false,\n  \"transaction_date\": \"2026-11-29T10:00:00\"\n}",
               "options": {
                 "raw": {
-                  "language": "text"
+                  "language": "json"
                 }
               }
             },
             "url": {
-              "raw": "http://127.0.0.1:8000/score",
+              "raw": "http://127.0.0.1:8000/transactions",
               "protocol": "http",
-              "host": [
-                "127",
-                "0",
-                "0",
-                "1"
-              ],
+              "host": ["127", "0", "0", "1"],
               "port": "8000",
-              "path": [
-                "score"
-              ]
+              "path": ["transactions"]
             }
           },
           "response": []
         },
         {
           "name": "Get All Transactions",
-          "protocolProfileBehavior": {
-            "followRedirects": true,
-            "disableUrlEncoding": false,
-            "disableCookies": false
-          },
           "request": {
             "method": "GET",
             "header": [],
             "url": {
-              "raw": "http://127.0.0.1:8000/score",
+              "raw": "http://127.0.0.1:8000/transactions",
               "protocol": "http",
-              "host": [
-                "127",
-                "0",
-                "0",
-                "1"
-              ],
+              "host": ["127", "0", "0", "1"],
               "port": "8000",
-              "path": [
-                "score"
-              ]
+              "path": ["transactions"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Transaction by ID",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://127.0.0.1:8000/transactions/1",
+              "protocol": "http",
+              "host": ["127", "0", "0", "1"],
+              "port": "8000",
+              "path": ["transactions", "1"]
             }
           },
           "response": []
         }
-      ],
-      "description": "Postman collection for testing the Customer and Transaction endpoints."
+      ]
+    },
+    {
+      "name": "MLOps & Pipelines",
+      "item": [
+        {
+          "name": "Compute Rolling Features",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "http://127.0.0.1:8000/compute_features",
+              "protocol": "http",
+              "host": ["127", "0", "0", "1"],
+              "port": "8000",
+              "path": ["compute_features"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Trigger Champion Retraining",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "http://127.0.0.1:8000/retrain_model",
+              "protocol": "http",
+              "host": ["127", "0", "0", "1"],
+              "port": "8000",
+              "path": ["retrain_model"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Reload Model (Hot-Swap RAM)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "http://127.0.0.1:8000/reload_model",
+              "protocol": "http",
+              "host": ["127", "0", "0", "1"],
+              "port": "8000",
+              "path": ["reload_model"]
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ]
 }
