@@ -2,55 +2,40 @@ import streamlit as st
 import pandas as pd
 import json
 import os
+import uuid
 from sqlalchemy import create_engine, text
 
-# Page Configuration
-st.set_page_config(page_title="Rule Configurator", page_icon="⚙️", layout="wide")
-
-# Custom CSS matching Drona Pay dark theme and compact layout
+# Custom Styling
 st.markdown("""
 <style>
     .stApp {
-        background-color: #12141c;
-        color: #F0F6FC;
+        background-color: #0e1117;
+        color: #E2E8F0;
     }
-    .st-emotion-cache-1wmy9hl {
-        background-color: #1e212f !important;
-        border: 1px solid #30363d !important;
-        border-radius: 8px !important;
-        padding: 16px !important;
+    [data-testid="stVerticalBlockBorderWrapper"] {
+        background-color: #141822 !important;
+        border: 1px solid #23293a !important;
+        border-radius: 12px !important;
+        padding: 18px !important;
     }
-    div[data-testid="stMetricValue"] {
-        color: #e83e8c;
+    h1, h2, h3, h4 {
+        color: #F8FAFC !important;
     }
-    .main-header {
-        font-size: 24px;
-        font-weight: 600;
-        margin-bottom: 20px;
-        color: #fff;
-    }
-    /* Buttons */
-    div[data-testid="stButton"] button {
-        background-color: #4f46e5 !important;
-        color: white !important;
-        border: none !important;
-        font-weight: bold !important;
-    }
-    div[data-testid="stButton"] button:hover {
-        background-color: #4338ca !important;
-    }
+    #MainMenu {visibility: hidden;}
+    footer {visibility: hidden;}
 </style>
 """, unsafe_allow_html=True)
 
-st.markdown("<div class='main-header'>Rule Configurator</div>", unsafe_allow_html=True)
+# Header
+st.title("⚡ Rules Studio")
+st.caption("Define and manage business rules for fraud detection using condition groups.")
 
 @st.cache_resource
 def get_engine():
-    return create_engine(os.getenv("DATABASE_URL", "postgresql+psycopg2://fraud_user:securepassword@db:5432/fraud_db"))
+    return create_engine(os.getenv("DATABASE_URL", "postgresql+psycopg2://fraud_user:securepassword@localhost:5433/fraud_db"))
 
 engine = get_engine()
 
-# Fetch rules
 def get_rules():
     with engine.connect() as conn:
         df = pd.read_sql("SELECT * FROM rules ORDER BY rule_name", conn)
@@ -58,24 +43,128 @@ def get_rules():
 
 df_rules = get_rules()
 
-if df_rules.empty:
-    st.info("No rules found in database. Please run the migration script.")
-    st.stop()
+# Clean, simple fields without technical category tags
+RAW_FIELDS = {
+    "amount": {"label": "Transaction Amount (₹)", "type": "number"},
+    "txn_type": {"label": "Payment Channel", "type": "category", "options": ["UPI", "Credit Card", "Debit Card", "Wire Transfer"]},
+    "merchant_category": {"label": "Merchant Category", "type": "category", "options": ["Retail", "Financial Services", "Electronics", "Groceries", "Gambling", "Crypto", "Entertainment", "Travel"]},
+    "merchant": {"label": "Merchant Name", "type": "text"},
+    "is_active_vpn": {"label": "VPN Used", "type": "boolean"},
+    "is_international": {"label": "International Transaction", "type": "boolean"},
+    "hour": {"label": "Hour of Day (0-23)", "type": "number"},
+    "customer_persona_type": {"label": "Customer Spender Type", "type": "category", "options": ["Daily Spender", "Low Spender", "High Volume", "Occasional Spender"]},
+    "customer_usual_login_device": {"label": "Customer Device", "type": "text"},
+    "customer_primary_city": {"label": "Customer Home City", "type": "text"},
+}
 
-# Layout
-col_left, col_right = st.columns([1, 2])
+NUMERIC_OPERATORS = {
+    ">=": "is greater than or equal (>=)",
+    ">": "is strictly greater than (>)",
+    "==": "is equal to (==)",
+    "<=": "is less than or equal (<=)",
+    "<": "is strictly less than (<)",
+    "!=": "is not equal (!=)"
+}
+
+CATEGORY_OPERATORS = {
+    "==": "is equal to (==)",
+    "!=": "is not equal (!=)"
+}
+
+# Helper: Parse existing JSONLogic into condition groups (list of lists of clauses)
+def parse_logic_to_groups(logic):
+    if not isinstance(logic, dict):
+        return [[{"field": "amount", "op": ">=", "val": 50000.0}]]
+
+    def extract_single(subdict):
+        for op in [">=", ">", "==", "<=", "<", "!="]:
+            if op in subdict and isinstance(subdict[op], list) and len(subdict[op]) == 2:
+                left = subdict[op][0]
+                right = subdict[op][1]
+                field = left.get("var", "amount") if isinstance(left, dict) else "amount"
+                val = right.get("var", 0) if isinstance(right, dict) else right
+                return {"field": field, "op": op, "val": val}
+        return None
+
+    def extract_group(g_logic):
+        clauses = []
+        if isinstance(g_logic, dict) and "and" in g_logic and isinstance(g_logic["and"], list):
+            for item in g_logic["and"]:
+                c = extract_single(item)
+                if c:
+                    clauses.append(c)
+        else:
+            c = extract_single(g_logic)
+            if c:
+                clauses.append(c)
+        return clauses if clauses else [{"field": "amount", "op": ">=", "val": 50000.0}]
+
+    groups = []
+    if "or" in logic and isinstance(logic["or"], list):
+        for g_item in logic["or"]:
+            groups.append(extract_group(g_item))
+    else:
+        groups.append(extract_group(logic))
+
+    return groups if groups else [[{"field": "amount", "op": ">=", "val": 50000.0}]]
+
+# Helper: Build JSONLogic and parameters from condition groups (AND inside groups, OR between groups)
+def build_jsonlogic_from_groups(groups):
+    compiled_groups = []
+    parameters = {}
+    param_counter = 1
+
+    for g_idx, group in enumerate(groups):
+        compiled_subs = []
+        for c in group:
+            f = c["field"]
+            op = c["op"]
+            v = c["val"]
+            f_meta = RAW_FIELDS.get(f, {"type": "number"})
+
+            if f_meta["type"] == "boolean":
+                compiled_subs.append({op: [{"var": f}, bool(v)]})
+            elif f_meta["type"] == "category" or f_meta["type"] == "text":
+                compiled_subs.append({op: [{"var": f}, str(v)]})
+            else:
+                param_key = f"{f}_threshold_{param_counter}"
+                param_counter += 1
+                try:
+                    numeric_val = float(v)
+                except:
+                    numeric_val = 0.0
+                parameters[param_key] = numeric_val
+                compiled_subs.append({op: [{"var": f}, {"var": f"parameters.{param_key}"}]})
+
+        if len(compiled_subs) == 1:
+            compiled_groups.append(compiled_subs[0])
+        elif len(compiled_subs) > 1:
+            compiled_groups.append({"and": compiled_subs})
+
+    if len(compiled_groups) == 1:
+        return compiled_groups[0], parameters
+    elif len(compiled_groups) > 1:
+        return {"or": compiled_groups}, parameters
+    else:
+        return {">=": [{"var": "amount"}, 50000.0]}, {}
+
+
+col_left, col_right = st.columns([1.1, 2.0])
 
 # ==========================================
-# LEFT COLUMN: Select Rules
+# LEFT COLUMN: LIST OF RULES
 # ==========================================
 with col_left:
-    with st.container(height=700, border=True):
-        st.markdown("#### Select Rules")
+    with st.container(height=720, border=True):
+        st.markdown(f"#### List of Rules ({len(df_rules)})")
         
-        search_term = st.text_input("Search For Rule", "")
+        search_term = st.text_input("🔍 Search Rule", placeholder="e.g. Credit Card or Amount")
         
         if st.button("➕ Create New Rule", use_container_width=True):
             st.session_state.selected_rule_id = "NEW_RULE"
+            st.session_state.new_group_count = 1
+            st.session_state.new_g1_count = 1
+            st.session_state.new_g2_count = 1
             st.rerun()
             
         st.divider()
@@ -85,128 +174,261 @@ with col_left:
         else:
             df_display = df_rules
             
-        # Draw the rule list
         selected_rule_id = st.session_state.get('selected_rule_id', df_display.iloc[0]['id'] if not df_display.empty else None)
         
         for idx, row in df_display.iterrows():
-            is_selected = (row['id'] == selected_rule_id)
+            score_badge = f"+{row['score_impact']:.0f} pts"
+            status_dot = "🟢" if row['is_active'] else "⚪"
             
-            # Use buttons disguised as rows to act as a selector
-            col_name, col_status = st.columns([4, 1])
-            with col_name:
-                if st.button(f"⚙️ {row['rule_name']}", key=f"sel_{row['id']}", use_container_width=True):
-                    st.session_state.selected_rule_id = row['id']
-                    st.rerun()
-            with col_status:
-                st.markdown(f"{'🟢' if row['is_active'] else '⚪'}")
+            button_label = f"{status_dot} {row['rule_name']} ({score_badge})"
+            if st.button(button_label, key=f"sel_{row['id']}", use_container_width=True):
+                st.session_state.selected_rule_id = row['id']
+                st.session_state.pop("edit_groups", None)
+                st.rerun()
+
 
 # ==========================================
-# RIGHT COLUMN: Manage Rules
+# RIGHT COLUMN: VISUAL CONDITION GROUP BUILDER
 # ==========================================
 with col_right:
-    with st.container(border=True):
-        if not selected_rule_id:
-            st.write("Select a rule to edit or create a new one.")
+    with st.container(height=720, border=True):
+        if not selected_rule_id or df_rules.empty:
+            st.info("Select a rule from the left panel or click '➕ Create New Rule' to start.")
+        
         elif selected_rule_id == "NEW_RULE":
-            st.markdown("#### Create New Rule")
-            st.caption("Draft a brand new JSONLogic rule from scratch.")
+            st.markdown("### ➕ Create New Rule")
+            
+            col_n, col_d = st.columns([1.5, 2])
+            with col_n:
+                rule_name = st.text_input("Rule Name (Unique)", value="Credit_Card_Or_Crypto_Risk")
+            with col_d:
+                desc = st.text_input("Description", value="Flags transactions matching condition groups")
+                
+            col_act, col_sc = st.columns(2)
+            with col_act:
+                is_active = st.toggle("Rule Active in Production", value=True)
+            with col_sc:
+                score_impact = st.number_input("Score Impact (+ Points / 100)", min_value=1.0, max_value=100.0, value=50.0, step=5.0)
+
             st.divider()
+            st.markdown("##### Rule Conditions")
             
-            new_rule_name = st.text_input("Rule Name (Unique)", value="New_Rule_Name")
-            new_desc = st.text_input("Description", value="What does this rule do?")
-            
-            col_active, col_score = st.columns(2)
-            with col_active:
-                new_active = st.toggle("Rule Active", value=True)
-            with col_score:
-                new_score = st.number_input("Fail Score (Impact)", value=50.0, step=5.0)
-            
-            st.markdown("### Advanced: JSON Logic")
-            new_logic_str = st.text_area("JSON Logic", value='{"<": [{"var": "amount"}, {"var": "parameters.threshold"}]}', height=350)
-            
-            st.markdown("### Parameters (Thresholds)")
-            st.info("Parameters are automatically extracted from your JSON Logic above (look for `parameters.your_var_name`).")
-            
-            import re
-            # Live parse the JSON Logic for any string matching "parameters.XXXX"
-            detected_params = list(set(re.findall(r'"parameters\.([a-zA-Z0-9_]+)"', new_logic_str)))
-            
-            parsed_params = {}
-            if not detected_params:
-                st.write("No dynamic thresholds detected in JSON.")
-            else:
-                for param in detected_params:
-                    parsed_params[param] = st.number_input(f"{param}", value=0.0, step=1.0, key=f"new_param_{param}")
-            
-            if st.button(label="Save New Rule", type="primary"):
-                try:
-                    parsed_logic = json.loads(new_logic_str)
+            group_count = st.session_state.get("new_group_count", 1)
+            all_groups = []
+
+            for g in range(group_count):
+                if g > 0:
+                    st.markdown("<div style='text-align:center; margin:8px 0;'><span style='background:#1e2535; color:#f59e0b; border:1px solid rgba(245,158,11,0.3); padding:2px 14px; border-radius:12px; font-size:11px; font-weight:bold;'>OR</span></div>", unsafe_allow_html=True)
+
+                st.markdown(f"**Group {g+1}**")
+                
+                cond_count_key = f"new_g{g+1}_count"
+                c_count = st.session_state.get(cond_count_key, 2 if g == 0 else 1)
+                group_clauses = []
+
+                for c_i in range(c_count):
+                    if c_i > 0:
+                        st.markdown("<div style='text-align:center; margin:2px 0;'><span style='color:#38bdf8; font-size:10px; font-weight:bold;'>AND</span></div>", unsafe_allow_html=True)
                     
-                    import uuid
-                    new_id = str(uuid.uuid4())
-                    
-                    # Save to database
-                    with engine.begin() as conn:
-                        query = text("""
-                            INSERT INTO rules (id, rule_name, description, is_active, score_impact, parameters, logic)
-                            VALUES (:id, :rule_name, :description, :is_active, :score_impact, :parameters, :logic)
-                        """)
-                        conn.execute(query, {
-                            "id": new_id,
-                            "rule_name": new_rule_name,
-                            "description": new_desc,
-                            "is_active": new_active,
-                            "score_impact": new_score,
-                            "parameters": json.dumps(parsed_params),
-                            "logic": json.dumps(parsed_logic)
-                        })
-                        
-                    st.success("New rule created successfully!")
-                    st.session_state.selected_rule_id = new_id
+                    c_f, c_o, c_v = st.columns([1.5, 1.2, 1.2])
+                    with c_f:
+                        f_key = st.selectbox("Field", options=list(RAW_FIELDS.keys()), key=f"new_g{g}_f{c_i}", format_func=lambda x: RAW_FIELDS[x]['label'])
+                        f_meta = RAW_FIELDS[f_key]
+                    with c_o:
+                        ops = CATEGORY_OPERATORS if f_meta["type"] in ["category", "boolean", "text"] else NUMERIC_OPERATORS
+                        o_key = st.selectbox("Operator", options=list(ops.keys()), key=f"new_g{g}_o{c_i}", format_func=lambda x: ops[x])
+                    with c_v:
+                        if f_meta["type"] == "category":
+                            v = st.selectbox("Value", options=f_meta["options"], key=f"new_g{g}_v{c_i}")
+                        elif f_meta["type"] == "boolean":
+                            v = st.selectbox("Value", [True, False], key=f"new_g{g}_v{c_i}")
+                        elif f_meta["type"] == "number":
+                            v = st.number_input("Value", value=50000.0 if "amount" in f_key else 0.0, step=500.0, key=f"new_g{g}_v{c_i}")
+                        else:
+                            v = st.text_input("Value", value="Samsung", key=f"new_g{g}_v{c_i}")
+
+                    group_clauses.append({"field": f_key, "op": o_key, "val": v})
+
+                all_groups.append(group_clauses)
+
+                # Add condition inside group
+                btn_g_add, btn_g_rem, _ = st.columns([1.2, 1.2, 2])
+                with btn_g_add:
+                    if st.button(f"➕ Add Condition to Group {g+1}", key=f"btn_add_c_g{g}"):
+                        st.session_state[cond_count_key] = c_count + 1
+                        st.rerun()
+                with btn_g_rem:
+                    if c_count > 1:
+                        if st.button(f"➖ Remove from Group {g+1}", key=f"btn_rem_c_g{g}"):
+                            st.session_state[cond_count_key] = c_count - 1
+                            st.rerun()
+
+            # Add or remove condition group (OR)
+            st.write("")
+            b_grp_add, b_grp_rem, _ = st.columns([1.5, 1.5, 1.5])
+            with b_grp_add:
+                if st.button("➕ Add Condition Group (OR)", use_container_width=True):
+                    st.session_state.new_group_count = group_count + 1
                     st.rerun()
-                except json.JSONDecodeError:
-                    st.error("Invalid JSON syntax in the Logic block.")
-                except Exception as e:
-                    st.error(f"Failed to create rule: {e}")
+            with b_grp_rem:
+                if group_count > 1:
+                    if st.button("➖ Remove Last Group", use_container_width=True):
+                        st.session_state.new_group_count = group_count - 1
+                        st.rerun()
+
+            compiled_logic, compiled_params = build_jsonlogic_from_groups(all_groups)
+
+            st.write("")
+            with st.expander("⚙️ View Auto-Generated JSON Logic", expanded=False):
+                st.code(json.dumps(compiled_logic, indent=2), language="json")
+
+            if st.button("💾 Save Rule to Database", type="primary", use_container_width=True):
+                new_id = str(uuid.uuid4())
+                with engine.begin() as conn:
+                    query = text("""
+                        INSERT INTO rules (id, rule_name, description, is_active, score_impact, parameters, logic)
+                        VALUES (:id, :rule_name, :description, :is_active, :score_impact, :parameters, :logic)
+                    """)
+                    conn.execute(query, {
+                        "id": new_id,
+                        "rule_name": rule_name,
+                        "description": desc,
+                        "is_active": is_active,
+                        "score_impact": score_impact,
+                        "parameters": json.dumps(compiled_params),
+                        "logic": json.dumps(compiled_logic)
+                    })
+                st.success(f"Rule '{rule_name}' successfully created!")
+                st.session_state.selected_rule_id = new_id
+                st.rerun()
+
         else:
             rule_data = df_rules[df_rules['id'] == selected_rule_id].iloc[0]
             
-            st.markdown("#### Manage Rule")
-            new_rule_name = st.text_input("Rule Name", value=rule_data['rule_name'])
-            new_desc = st.text_input("Description", value=rule_data['description'])
+            st.markdown(f"### ⚙️ Rule: `{rule_data['rule_name']}`")
+            
+            col_n, col_d = st.columns([1.5, 2])
+            with col_n:
+                rule_name = st.text_input("Rule Name", value=rule_data['rule_name'])
+            with col_d:
+                desc = st.text_input("Description", value=rule_data['description'])
+                
+            col_act, col_sc = st.columns(2)
+            with col_act:
+                is_active = st.toggle("Rule Active in Production", value=bool(rule_data['is_active']))
+            with col_sc:
+                score_impact = st.number_input("Score Impact (+ Points / 100)", min_value=1.0, max_value=100.0, value=float(rule_data['score_impact']), step=5.0)
+
             st.divider()
+            st.markdown("##### Rule Conditions")
             
-            col_active, col_score = st.columns(2)
-            with col_active:
-                new_active = st.toggle("Rule Active", value=rule_data['is_active'])
-            with col_score:
-                new_score = st.number_input("Fail Score (Impact)", value=float(rule_data['score_impact']), step=5.0)
+            existing_groups = parse_logic_to_groups(rule_data['logic'])
             
-            st.markdown("### Advanced: JSON Logic")
-            new_logic_str = st.text_area("JSON Logic", value=json.dumps(rule_data['logic'], indent=2), height=350)
-            
-            st.markdown("### Parameters (Thresholds)")
-            st.info("Parameters are automatically extracted from your JSON Logic above (look for `parameters.your_var_name`).")
-            
-            import re
-            # Live parse the JSON Logic for any string matching "parameters.XXXX"
-            detected_params = list(set(re.findall(r'"parameters\.([a-zA-Z0-9_]+)"', new_logic_str)))
-            
-            new_params = {}
-            if not detected_params:
-                st.write("No dynamic thresholds detected in JSON.")
-            else:
-                existing_params = rule_data['parameters'] if isinstance(rule_data['parameters'], dict) else {}
-                for param in detected_params:
-                    # Use existing value from DB if it exists, otherwise default to 0.0
-                    default_val = float(existing_params.get(param, 0.0))
-                    new_params[param] = st.number_input(f"{param}", value=default_val, step=1.0, key=f"edit_param_{param}")
-            
-            if st.button(label="Save Rule Configuration", type="primary"):
-                try:
-                    parsed_logic = json.loads(new_logic_str)
+            # Edit Group count in session state
+            grp_key = f"edit_grp_count_{selected_rule_id}"
+            if grp_key not in st.session_state:
+                st.session_state[grp_key] = len(existing_groups)
+            group_count = max(st.session_state[grp_key], len(existing_groups))
+
+            all_groups = []
+
+            for g in range(group_count):
+                if g > 0:
+                    st.markdown("<div style='text-align:center; margin:8px 0;'><span style='background:#1e2535; color:#f59e0b; border:1px solid rgba(245,158,11,0.3); padding:2px 14px; border-radius:12px; font-size:11px; font-weight:bold;'>OR</span></div>", unsafe_allow_html=True)
+
+                st.markdown(f"**Group {g+1}**")
+                
+                curr_group_data = existing_groups[g] if g < len(existing_groups) else [{"field": "amount", "op": ">=", "val": 50000.0}]
+                c_count_key = f"edit_g{g}_count_{selected_rule_id}"
+                if c_count_key not in st.session_state:
+                    st.session_state[c_count_key] = len(curr_group_data)
+                
+                c_count = max(st.session_state[c_count_key], len(curr_group_data))
+                group_clauses = []
+
+                for c_i in range(c_count):
+                    if c_i > 0:
+                        st.markdown("<div style='text-align:center; margin:2px 0;'><span style='color:#38bdf8; font-size:10px; font-weight:bold;'>AND</span></div>", unsafe_allow_html=True)
                     
-                    # Save to database
+                    default_clause = curr_group_data[c_i] if c_i < len(curr_group_data) else {"field": "amount", "op": ">=", "val": 50000.0}
+                    cur_field = default_clause.get("field", "amount")
+                    if cur_field not in RAW_FIELDS:
+                        cur_field = "amount"
+
+                    c_f, c_o, c_v = st.columns([1.5, 1.2, 1.2])
+                    with c_f:
+                        f_key = st.selectbox(
+                            "Field", 
+                            options=list(RAW_FIELDS.keys()), 
+                            index=list(RAW_FIELDS.keys()).index(cur_field),
+                            format_func=lambda x: RAW_FIELDS[x]['label'],
+                            key=f"edit_g{g}_f{c_i}_{selected_rule_id}"
+                        )
+                        f_meta = RAW_FIELDS[f_key]
+                    with c_o:
+                        ops = CATEGORY_OPERATORS if f_meta["type"] in ["category", "boolean", "text"] else NUMERIC_OPERATORS
+                        cur_op = default_clause.get("op", ">=")
+                        op_idx = list(ops.keys()).index(cur_op) if cur_op in ops else 0
+                        o_key = st.selectbox("Operator", options=list(ops.keys()), index=op_idx, format_func=lambda x: ops[x], key=f"edit_g{g}_o{c_i}_{selected_rule_id}")
+                    with c_v:
+                        cur_v = default_clause.get("val", 0)
+                        if f_meta["type"] == "category":
+                            cat_idx = f_meta["options"].index(str(cur_v)) if str(cur_v) in f_meta["options"] else 0
+                            v = st.selectbox("Value", options=f_meta["options"], index=cat_idx, key=f"edit_g{g}_v{c_i}_{selected_rule_id}")
+                        elif f_meta["type"] == "boolean":
+                            v = st.selectbox("Value", [True, False], index=0 if bool(cur_v) else 1, key=f"edit_g{g}_v{c_i}_{selected_rule_id}")
+                        elif f_meta["type"] == "number":
+                            try:
+                                num_v = float(cur_v)
+                            except:
+                                num_v = 50000.0
+                            v = st.number_input("Value", value=num_v, step=500.0, key=f"edit_g{g}_v{c_i}_{selected_rule_id}")
+                        else:
+                            v = st.text_input("Value", value=str(cur_v), key=f"edit_g{g}_v{c_i}_{selected_rule_id}")
+
+                    group_clauses.append({"field": f_key, "op": o_key, "val": v})
+
+                all_groups.append(group_clauses)
+
+                btn_g_add, btn_g_rem, _ = st.columns([1.2, 1.2, 2])
+                with btn_g_add:
+                    if st.button(f"➕ Add Condition to Group {g+1}", key=f"btn_edit_add_c_g{g}"):
+                        st.session_state[c_count_key] = c_count + 1
+                        st.rerun()
+                with btn_g_rem:
+                    if c_count > 1:
+                        if st.button(f"➖ Remove from Group {g+1}", key=f"btn_edit_rem_c_g{g}"):
+                            st.session_state[c_count_key] = c_count - 1
+                            st.rerun()
+
+            st.write("")
+            b_grp_add, b_grp_rem, _ = st.columns([1.5, 1.5, 1.5])
+            with b_grp_add:
+                if st.button("➕ Add Condition Group (OR)", use_container_width=True, key="btn_add_grp_edit"):
+                    st.session_state[grp_key] = group_count + 1
+                    st.rerun()
+            with b_grp_rem:
+                if group_count > 1:
+                    if st.button("➖ Remove Last Group", use_container_width=True, key="btn_rem_grp_edit"):
+                        st.session_state[grp_key] = group_count - 1
+                        st.rerun()
+
+            compiled_logic, compiled_params = build_jsonlogic_from_groups(all_groups)
+
+            st.write("")
+            with st.expander("⚙️ View Auto-Generated JSON Logic", expanded=False):
+                st.code(json.dumps(compiled_logic, indent=2), language="json")
+
+            b_del, b_save = st.columns([1, 2])
+            with b_del:
+                if st.button("🗑️ Delete Rule", use_container_width=True):
+                    with engine.begin() as conn:
+                        conn.execute(text("DELETE FROM rules WHERE id = :id"), {"id": selected_rule_id})
+                    st.success("Rule deleted.")
+                    st.session_state.selected_rule_id = None
+                    st.rerun()
+            with b_save:
+                if st.button("💾 Save Rule", type="primary", use_container_width=True):
                     with engine.begin() as conn:
                         query = text("""
                             UPDATE rules 
@@ -219,18 +441,13 @@ with col_right:
                             WHERE id = :id
                         """)
                         conn.execute(query, {
-                            "rule_name": new_rule_name,
-                            "description": new_desc,
-                            "is_active": new_active,
-                            "score_impact": new_score,
-                            "parameters": json.dumps(new_params),
-                            "logic": json.dumps(parsed_logic),
+                            "rule_name": rule_name,
+                            "description": desc,
+                            "is_active": is_active,
+                            "score_impact": score_impact,
+                            "parameters": json.dumps(compiled_params),
+                            "logic": json.dumps(compiled_logic),
                             "id": selected_rule_id
                         })
-                        
-                    st.success("Rule updated successfully in database! Changes are instantly active.")
+                    st.success("Rule saved successfully!")
                     st.rerun()
-                except json.JSONDecodeError:
-                    st.error("Invalid JSON syntax in the logic block.")
-                except Exception as e:
-                    st.error(f"Failed to update rule: {e}")

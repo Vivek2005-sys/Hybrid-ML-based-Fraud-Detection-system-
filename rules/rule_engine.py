@@ -85,9 +85,9 @@ def evaluate_transaction(db: Session, txn, txn_time: datetime):
             "first_name": customer.first_name,
             "last_name": customer.last_name,
             "email": customer.email,
-            "primary_city": customer.primary_city,
-            "persona_type": customer.persona_type,
-            "usual_login_device": customer.usual_login_device
+            "city": getattr(customer, "city", None),
+            "state": getattr(customer, "state", None),
+            "phone_number": getattr(customer, "phone_number", None)
         }
 
     # <-- NEW: Fetch real-time ML feature snapshot in milliseconds -->
@@ -101,18 +101,25 @@ def evaluate_transaction(db: Session, txn, txn_time: datetime):
 
     # Build the Context for JSON Rules AND the Observations Payload
     rule_context = {
+        # Raw Transaction Payload
         "amount": txn.amount,
-        "is_active_vpn": txn.is_active_vpn,
-        "is_international": txn.is_international,
+        "txn_type": getattr(txn, "txn_type", "Card"),
+        "merchant": getattr(txn, "merchant", "Unknown"),
+        "merchant_category": getattr(txn, "merchant_category", "Retail"),
+        "is_active_vpn": bool(getattr(txn, "is_active_vpn", False)),
+        "is_international": bool(getattr(txn, "is_international", False)),
         "hour": txn_time.hour,
         "txn_count_30m": current_velocity,
         "total_amount_30m": total_amount_30m,
-        "merchant_category": txn.merchant_category,
         "prior_txn_count": prior_txn_count,
-        "avg_txn_count_30m_baseline": avg_txn_count_30m_baseline
+        "avg_txn_count_30m_baseline": avg_txn_count_30m_baseline,
+
+        # Raw Customer Master Profile
+        "customer": customer_data,
+        "customer_persona_type": customer_data.get("persona_type", ""),
+        "customer_usual_login_device": customer_data.get("usual_login_device", ""),
+        "customer_primary_city": customer_data.get("primary_city", ""),
     }
-    # Add all ML features (including the new 24h features) to the rule context
-    rule_context.update(ml_snapshot)
 
     # <-- NEW: Build the final Drona Pay style observations dictionary -->
     observations = {

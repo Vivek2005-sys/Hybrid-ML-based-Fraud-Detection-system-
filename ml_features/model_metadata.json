@@ -1,7 +1,7 @@
 {
-    "trained_at": "2026-10-03T15:51:11.441787",
-    "total_records": 1532589,
-    "fraud_records": 5989,
+    "trained_at": "2026-11-24T03:55:20.160286",
+    "total_records": 1534166,
+    "fraud_records": 6048,
     "feature_cols": [
         "amount",
         "is_active_vpn",
@@ -13,17 +13,18 @@
         "hour_of_day",
         "is_night_txn",
         "is_high_risk_category",
-        "p7d_txn_count",
-        "p7d_avg_amount",
-        "p7d_sum_amount",
-        "p7d_std_amount",
-        "p30d_txn_count",
-        "p30d_avg_amount",
-        "p30d_sum_amount",
-        "p30d_std_amount",
-        "p90d_txn_count",
-        "p90d_avg_amount",
-        "p14d_txn_count"
+        "last7days_txn_count",
+        "last7days_amount_avg",
+        "last7days_amount_sum",
+        "last7days_amount_std",
+        "last30days_txn_count",
+        "last30days_amount_avg",
+        "last30days_amount_sum",
+        "last30days_amount_std",
+        "last90days_txn_count",
+        "last90days_amount_avg",
+        "last14days_txn_count",
+        "last10days_txn_count"
     ],
-    "dynamic_artifacts_included": 1
+    "dynamic_artifacts_included": 2
 }

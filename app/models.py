@@ -19,12 +19,9 @@ class Customer(Base):
     date_of_birth = Column(Date)
 
     # Behavioral Anchors for the ML Model
-    primary_city = Column(String)
-    primary_state = Column(String)
+    city = Column(String)
+    state = Column(String)
     account_creation_date = Column(DateTime, default=get_ist_time)
-    persona_type = Column(String)
-    usual_login_device = Column(String)
-    is_vpn_user = Column(Boolean, default=False)
 
     # This creates a virtual link to see all transactions for a customer
     transactions = relationship("Transaction", back_populates="customer")

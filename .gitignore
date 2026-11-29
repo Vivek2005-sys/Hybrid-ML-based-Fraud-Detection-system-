@@ -18,3 +18,8 @@ ENV/
 .DS_Store
 Thumbs.db
 !test_data/*.csv
+
+# Personal / Local temporary files
+Vivek_Puspalak_Resume_Updated.pdf
+vista_readme.txt
+app/ml_features/

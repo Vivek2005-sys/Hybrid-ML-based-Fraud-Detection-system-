@@ -41,7 +41,8 @@
               },
               [
                 "Electronics",
-                "Transport"
+                "Luxury goods",
+                "Financial Services"
               ]
             ]
           },
@@ -128,7 +129,7 @@
               {
                 "var": "amount"
               },
-              5000.0
+              50000.0
             ]
           }
         ]

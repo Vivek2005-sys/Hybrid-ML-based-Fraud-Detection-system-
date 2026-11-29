@@ -22,9 +22,12 @@ services:
   api:
     build: .
     container_name: fraud_fastapi
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-keep-alive 1200 --timeout-graceful-shutdown 30
     ports:
       - "8000:8000"
     volumes:
+      - ./app:/app/app
+      - ./rules:/app/rules
       - ./ml_features:/app/ml_features
     env_file:
       - app/.env
@@ -34,6 +37,12 @@ services:
       db:
         condition: service_healthy
     restart: always
+    deploy:
+      resources:
+        limits:
+          memory: 3g         # Cap at 3GB to prevent OOM kill cascades
+        reservations:
+          memory: 512m
   dashboard:
     build: .
     container_name: fraud_dashboard
@@ -42,6 +51,7 @@ services:
       - "8501:8501"
     volumes:
       - ./ml_features:/app/ml_features
+      - ./UI:/app/UI
     environment:
       - DATABASE_URL=postgresql+psycopg2://fraud_user:securepassword@db:5432/fraud_db
     depends_on:
@@ -51,5 +61,71 @@ services:
         condition: service_started
     restart: always
 
+  kafka:
+    image: redpandadata/redpanda:latest
+    container_name: fraud_kafka
+    command:
+      - redpanda
+      - start
+      - --kafka-addr=internal://0.0.0.0:29092,external://0.0.0.0:9092
+      - --advertise-kafka-addr=internal://kafka:29092,external://localhost:9092
+      - --pandaproxy-addr=0.0.0.0:8082
+      - --advertise-pandaproxy-addr=localhost:8082
+      - --mode=dev-container
+      - --smp=1
+      - --memory=512M
+    ports:
+      - "9092:9092"
+      - "8082:8082"
+    restart: always
+
+  airflow-webserver:
+    image: apache/airflow:2.8.1-python3.11
+    container_name: fraud_airflow_webserver
+    restart: always
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://fraud_user:securepassword@db:5432/airflow_db
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__WEBSERVER__SECRET_KEY=fraud_detection_secret_key_12345
+      - AIRFLOW__WEBSERVER__WEB_SERVER_WORKER_TIMEOUT=300
+      - AIRFLOW__WEBSERVER__WORKERS=2
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./ml_features:/opt/airflow/ml_features
+      - airflow_logs:/opt/airflow/logs
+    command: webserver
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+
+  airflow-scheduler:
+    image: apache/airflow:2.8.1-python3.11
+    container_name: fraud_airflow_scheduler
+    hostname: airflow-scheduler
+    restart: always
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=postgresql+psycopg2://fraud_user:securepassword@db:5432/airflow_db
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - AIRFLOW__WEBSERVER__SECRET_KEY=fraud_detection_secret_key_12345
+      - AIRFLOW__LOGGING__SERVER_HOST=airflow-scheduler
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./ml_features:/opt/airflow/ml_features
+      - airflow_logs:/opt/airflow/logs
+    command: scheduler
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+
 volumes:
   postgres_data:
+  kafka_data:
+  airflow_logs:

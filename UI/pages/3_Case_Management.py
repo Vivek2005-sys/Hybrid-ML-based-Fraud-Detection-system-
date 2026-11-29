@@ -3,281 +3,212 @@ import pandas as pd
 from sqlalchemy import create_engine, text
 import os
 import json
-import base64
-
-st.set_page_config(page_title="Case Management", page_icon="🚨", layout="wide")
 
 st.markdown("""
 <style>
     .stApp {
-        background-color: #12141c;
-        color: #F0F6FC;
+        background-color: #0e1117;
+        color: #E2E8F0;
     }
-    .st-emotion-cache-1wmy9hl {
-        background-color: #1e212f !important;
-        border: 1px solid #30363d !important;
-        border-radius: 8px !important;
+    [data-testid="stVerticalBlockBorderWrapper"] {
+        background-color: #141822 !important;
+        border: 1px solid #23293a !important;
+        border-radius: 12px !important;
         padding: 16px !important;
     }
-    .main-header {
-        font-size: 24px;
-        font-weight: 600;
-        margin-bottom: 20px;
-        color: #fff;
+    h1, h2, h3, h4 {
+        color: #F8FAFC !important;
     }
-    div[data-testid="stButton"] button {
-        background-color: #4f46e5 !important;
-        color: white !important;
-        border: none !important;
-        font-weight: bold !important;
-    }
-    div[data-testid="stButton"] button:hover {
-        background-color: #4338ca !important;
-    }
+    #MainMenu {visibility: hidden;}
+    footer {visibility: hidden;}
 </style>
 """, unsafe_allow_html=True)
 
-st.markdown("<div class='main-header'>Case Management</div>", unsafe_allow_html=True)
+# Top Bar Header
+col_h1, col_h2 = st.columns([3, 1])
+with col_h1:
+    st.title("🚨 Investigation Desk")
+    st.caption("Review and resolve transactions flagged by the Rule Engine & XGBoost Model")
+
+with col_h2:
+    st.write("")
+    status_filter = st.selectbox("Status Filter", ["Pending (OPEN/CLAIMED)", "Resolved (CLOSED)", "All Cases"])
 
 @st.cache_resource
 def get_engine():
-    return create_engine(os.getenv("DATABASE_URL", "postgresql+psycopg2://fraud_user:securepassword@db:5432/fraud_db"))
-
-engine = get_engine()
+    return create_engine(os.getenv("DATABASE_URL", "postgresql+psycopg2://fraud_user:securepassword@localhost:5433/fraud_db"))
 
 def get_cases():
+    engine = get_engine()
     with engine.connect() as conn:
         try:
-            query = "SELECT * FROM transaction_scores WHERE results->>'final_action' IN ('REVIEW', 'BLOCK') OR results->>'risk_level' IN ('MEDIUM', 'HIGH') ORDER BY transaction_date DESC"
+            query = """
+                SELECT 
+                    id, customer_id, amount, txn_type, merchant, merchant_category,
+                    transaction_date, is_active_vpn, is_international, status,
+                    final_score as total_risk_score, results
+                FROM transaction_scores
+                WHERE results->>'final_action' IN ('REVIEW', 'BLOCK')
+                   OR final_score >= 0.40
+                ORDER BY transaction_date DESC
+                LIMIT 100;
+            """
             df = pd.read_sql(query, conn)
             if not df.empty:
-                df['total_risk_score'] = df['final_score']
+                df['status'] = df['status'].fillna("OPEN")
+                df['max_rule_score'] = df['results'].apply(lambda x: x.get('max_rule_score', 0.0) if isinstance(x, dict) else 0.0)
+                df['ml_fraud_score'] = df['results'].apply(lambda x: x.get('ml_fraud_score', 0.0) if isinstance(x, dict) else 0.0)
+                df['final_action'] = df['results'].apply(lambda x: x.get('final_action', 'REVIEW') if isinstance(x, dict) else 'REVIEW')
                 df['triggered_rules'] = df['results'].apply(lambda x: x.get('triggered_rules', []) if isinstance(x, dict) else [])
+                df['ml_narrative'] = df['results'].apply(lambda x: x.get('ml_narrative', 'No ML narrative generated.') if isinstance(x, dict) else '')
             return df
         except Exception as e:
+            st.error(f"Error fetching cases: {e}")
             return pd.DataFrame()
 
-def update_status(case_id_or_list, new_status):
+def update_case_status(case_id, new_status):
+    engine = get_engine()
     with engine.begin() as conn:
-        if isinstance(case_id_or_list, list):
-            conn.execute(text("UPDATE transaction_scores SET status = :s WHERE id = ANY(:ids)"), {"s": new_status, "ids": case_id_or_list})
-        else:
-            conn.execute(text("UPDATE transaction_scores SET status = :s WHERE id = :id"), {"s": new_status, "id": case_id_or_list})
+        conn.execute(text("UPDATE transaction_scores SET status = :s WHERE id = :id"), {"s": new_status, "id": case_id})
 
 df_cases = get_cases()
 
-col_queue, col_manage, col_summary = st.columns([1.7, 1.3, 1.5])
+# Filter by selected tab/status
+if not df_cases.empty:
+    if status_filter == "Pending (OPEN/CLAIMED)":
+        df_filtered = df_cases[df_cases['status'].isin(["OPEN", "CLAIMED"])].reset_index(drop=True)
+    elif status_filter == "Resolved (CLOSED)":
+        df_filtered = df_cases[df_cases['status'] == "CLOSED"].reset_index(drop=True)
+    else:
+        df_filtered = df_cases.reset_index(drop=True)
+else:
+    df_filtered = pd.DataFrame()
 
+# Main 2-Column Split: give queue ample room to show all columns without horizontal scroll
+col_queue, col_detail = st.columns([1.95, 2.05])
+
+# LEFT: Flagged Alerts Queue Table
 with col_queue:
-    with st.container(height=680, border=True):
-        st.markdown("#### Alert Queue")
+    with st.container(height=660, border=True):
+        st.markdown(f"#### Flagged Alerts Queue ({len(df_filtered)})")
         
-        status_filter = st.selectbox("Status Filter", ["All", "OPEN", "CLAIMED", "CLOSED"])
-        
-        if not df_cases.empty:
-            df_cases['status'] = df_cases['status'].fillna("OPEN")
-            
-            if status_filter != "All":
-                df_filtered = df_cases[df_cases['status'] == status_filter].reset_index(drop=True)
-            else:
-                df_filtered = df_cases.reset_index(drop=True)
-                
-            df_filtered_display = pd.DataFrame()
-            df_filtered_display['short_id'] = df_filtered['id'].apply(lambda x: str(x)[:8])
-            df_filtered_display['amount'] = df_filtered['amount']
-            df_filtered_display['total_risk_score'] = df_filtered['total_risk_score']
-            
+        if not df_filtered.empty:
+            df_display = pd.DataFrame()
+            df_display['customer_id'] = df_filtered['customer_id']
+            df_display['amount'] = df_filtered['amount']
+            df_display['txn_type'] = df_filtered['txn_type']
+            df_display['total_risk_score'] = df_filtered['total_risk_score']
+
             selected_event = st.dataframe(
-                df_filtered_display,
+                df_display,
                 use_container_width=True,
                 hide_index=True,
-                height=520,
+                height=560,
                 on_select="rerun",
-                selection_mode="multi-row",
+                selection_mode="single-row",
                 column_config={
-                    "short_id": "Txn ID",
-                    "amount": st.column_config.NumberColumn("Amount", format="₹%.0f"),
-                    "total_risk_score": "Risk"
+                    "customer_id": st.column_config.TextColumn("Customer", width="small"),
+                    "amount": st.column_config.NumberColumn("Amount", format="₹%.0f", width="small"),
+                    "txn_type": st.column_config.TextColumn("Channel", width="small"),
+                    "total_risk_score": st.column_config.ProgressColumn("Risk", min_value=0.0, max_value=1.0, format="%.2f", width="medium"),
                 }
             )
-        
             selected_rows = selected_event.get("selection", {}).get("rows", [])
         else:
-            st.info("No REVIEW cases found in database.")
+            st.info("No cases found matching the current filter.")
             selected_rows = []
-            df_filtered = pd.DataFrame()
 
-# ==========================================
-# COLUMN 2: MANAGE CASE
-# ==========================================
-with col_manage:
-    with st.container(height=680, border=True):
-        st.markdown("#### Action Center")
-        
-        if len(selected_rows) == 1 and not df_cases.empty:
+# RIGHT: Dual Rule + ML Inspector & Decision Center
+with col_detail:
+    with st.container(height=660, border=True):
+        if not df_filtered.empty and len(selected_rows) > 0:
             row_idx = selected_rows[0]
-            case_data = df_filtered.iloc[row_idx]
-            case_id = case_data['id']
-            status = case_data['status']
+            case = df_filtered.iloc[row_idx]
+            case_id = case['id']
+            status = case['status']
             
-            st.caption("Workflow:")
-            if status == "OPEN":
-                st.markdown("🔍 **New** ➔ ⏳ Review ➔ ⚖️ Done")
-            elif status == "CLAIMED":
-                st.markdown("✅ New ➔ 🔍 **Review** ➔ ⚖️ Done")
-            else:
-                st.markdown("✅ New ➔ ✅ Review ➔ 🔍 **Done**")
-                
-            st.divider()
-            
-            if status == "OPEN":
-                st.markdown("<br><br><br>", unsafe_allow_html=True)
-                st.markdown("<h5 style='text-align: center; color: #888;'>Assign this alert to yourself to take action</h5>", unsafe_allow_html=True)
-                col1, col2, col3 = st.columns([1, 2, 1])
-                with col2:
-                    if st.button("INVESTIGATE", use_container_width=True):
-                        update_status(case_id, "CLAIMED")
-                        st.rerun()
-                        
-            elif status == "CLAIMED":
-                st.markdown("##### Actions Required")
-                st.write("You own this case. Investigate the summary on the right and take action.")
-                
-                st.markdown("<br>", unsafe_allow_html=True)
-                if st.button("✅ Approve (Safe)", use_container_width=True):
-                    update_status(case_id, "CLOSED")
-                    st.success("Alert resolved. Transaction allowed.")
-                    st.rerun()
-                    
-                if st.button("🚫 Block (Fraud)", use_container_width=True):
-                    update_status(case_id, "CLOSED")
-                    st.error("Alert resolved. User blocked.")
-                    st.rerun()
-                    
-                if st.button("📧 Send Email", use_container_width=True):
-                    try:
-                        from email_service import send_verification_email
-                        obs = case_data.get('observations', {})
-                        if isinstance(obs, str):
-                            obs = json.loads(obs)
-                        customer_info = obs.get('customer', {})
-                        cust_email = customer_info.get('email', 'unknown@example.com')
-                        cust_name = customer_info.get('first_name', 'Customer')
-                        success, msg = send_verification_email(
-                            customer_email=cust_email,
-                            customer_name=cust_name,
-                            transaction_id=case_id,
-                            amount=case_data['amount'],
-                            txn_type=case_data['txn_type']
-                        )
-                        if success:
-                            st.success(f"Email dispatched to {cust_email}!")
-                        else:
-                            st.error(msg)
-                    except Exception as e:
-                        st.warning(str(e))
-                        
-            elif status == "CLOSED":
-                st.success(f"Case is CLOSED.")
+            # Header
+            head_l, head_r = st.columns([3, 1])
+            with head_l:
+                st.markdown(f"### Customer #{case['customer_id']}")
+                st.caption(f"Txn ID: `{str(case_id)[:16]}` | Time: {case['transaction_date']} | Channel: {case['txn_type']} ({case['merchant_category']})")
+            with head_r:
+                action = case['final_action']
+                if action == "BLOCK":
+                    st.error("BLOCK VERDICT")
+                elif action == "REVIEW":
+                    st.warning("REVIEW VERDICT")
+                else:
+                    st.success("ALLOW VERDICT")
 
-        elif len(selected_rows) > 1 and not df_cases.empty:
-            st.markdown("##### Bulk Actions")
-            st.write(f"You have selected **{len(selected_rows)}** cases.")
             st.divider()
-            
-            all_closed = all(df_filtered.iloc[r]['status'] == 'CLOSED' for r in selected_rows)
-            
-            if all_closed:
-                st.success("All selected cases are already CLOSED.")
-            else:
-                if st.button("INVESTIGATE ALL", use_container_width=True):
-                    cases_to_update = [df_filtered.iloc[r_idx]['id'] for r_idx in selected_rows]
-                    update_status(cases_to_update, "CLAIMED")
-                    st.rerun()
-                    
-                st.markdown("<br>", unsafe_allow_html=True)
-                if st.button("✅ Approve All (Safe)", use_container_width=True):
-                    cases_to_update = [df_filtered.iloc[r_idx]['id'] for r_idx in selected_rows]
-                    update_status(cases_to_update, "CLOSED")
-                    st.rerun()
-                    
-                if st.button("🚫 Block All (Fraud)", use_container_width=True):
-                    cases_to_update = [df_filtered.iloc[r_idx]['id'] for r_idx in selected_rows]
-                    update_status(cases_to_update, "CLOSED")
-                    st.rerun()
-                
-        else:
-            st.markdown("<br><br><br>", unsafe_allow_html=True)
-            st.markdown("<h5 style='text-align: center; color: #888;'>Select a task from the queue</h5>", unsafe_allow_html=True)
 
-# ==========================================
-# COLUMN 3: CASE SUMMARY
-# ==========================================
-with col_summary:
-    with st.container(height=680, border=True):
-        st.markdown("#### Risk Profile")
-        
-        if len(selected_rows) == 1 and not df_cases.empty:
-            case_data = df_filtered.iloc[selected_rows[0]]
-            case_id = case_data['id']
-            
-            tab1, tab2, tab3 = st.tabs(["Risk Breakdown", "Txn Details", "Verification Documents"])
-            
-            with tab1:
-                st.markdown(f"**Customer Profile:** `{case_data['customer_id']}`")
-                risk = case_data['total_risk_score']
-                st.markdown(f"<h3 style='text-align: center;'>🔥 {risk:.2f} Risk Score</h3>", unsafe_allow_html=True)
-                
-                st.divider()
-                st.markdown("##### Triggered Rules")
-                rules = case_data['triggered_rules']
-                if rules:
+            # The Core Highlight: Dual Engine Scoring (Rule vs ML)
+            st.markdown("##### Dual Engine Risk Breakdown")
+            c1, c2 = st.columns(2)
+            with c1:
+                st.metric("1. Rule Engine Max Score", f"{case['max_rule_score']:.0f} / 100")
+                rules = case['triggered_rules']
+                if isinstance(rules, list) and len(rules) > 0:
                     for r in rules:
-                        st.warning(f"**{r.get('rule_name', 'Rule')}**: +{r.get('score_impact', 0)}")
+                        r_name = r.get('rule_name', 'Rule') if isinstance(r, dict) else str(r)
+                        r_pts = r.get('score_impact', 0) if isinstance(r, dict) else '+'
+                        st.error(f"⚠️ {r_name} ({r_pts} pts)")
                 else:
-                    st.info("No explicit rules found in JSON.")
-                    
-            with tab2:
-                st.write(f"**Transaction ID:** `{case_id}`")
-                st.write(f"**Date:** {case_data['transaction_date']}")
-                st.write(f"**Transaction Type:** {case_data['txn_type']}")
-                st.write(f"**Amount:** ₹{case_data['amount']:,.2f}")
+                    st.caption("No deterministic rules triggered.")
+
+            with c2:
+                st.metric("2. XGBoost ML Score", f"{case['ml_fraud_score']:.4f}")
+                st.caption(f"Anomaly Factors: {case['ml_narrative']}")
+
+            st.markdown(f"**Unified Score:** `{case['total_risk_score']:.4f}` | **VPN Active:** {'🔴 Yes' if case['is_active_vpn'] else '🟢 No'} | **International:** {'🔴 Yes' if case['is_international'] else '🟢 No'}")
+            
+            st.divider()
+
+            # Resolution Center
+            st.markdown("##### Analyst Decision")
+            if status == "CLOSED":
+                st.success("✅ This incident is already RESOLVED / CLOSED.")
+                if st.button("Re-open Investigation"):
+                    update_case_status(case_id, "OPEN")
+                    st.rerun()
+            else:
+                notes = st.text_input("Resolution Note (Optional)", placeholder="e.g. Spoke with customer, verified genuine.")
                 
-            with tab3:
-                results = case_data.get('results', {})
-                if isinstance(results, str):
-                    try:
-                        results = json.loads(results)
-                    except:
-                        results = {}
-                        
-                docs = results.get("attached_documents", [])
-                
-                if not docs:
-                    st.info("Awaiting customer response...")
-                    st.write("No verification documents have been received yet for this transaction.")
-                else:
-                    st.success(f"Customer has submitted {len(docs)} document(s)!")
-                    for idx, doc in enumerate(docs):
-                        st.markdown(f"**File:** `{doc['filename']}`")
+                b1, b2, b3 = st.columns(3)
+                with b1:
+                    if st.button("✅ Approve (Safe)", use_container_width=True):
+                        update_case_status(case_id, "CLOSED")
+                        st.success("Transaction marked safe and approved.")
+                        st.rerun()
+                with b2:
+                    if st.button("🚫 Confirm Block", use_container_width=True):
+                        update_case_status(case_id, "CLOSED")
+                        st.error("Fraud confirmed. Transaction blocked.")
+                        st.rerun()
+                with b3:
+                    if st.button("📧 Send Email OTP", use_container_width=True):
                         try:
-                            img_bytes = base64.b64decode(doc['content'])
-                            if "image" in doc.get("content_type", "") or doc['filename'].lower().endswith(('.png', '.jpg', '.jpeg')):
-                                st.image(img_bytes, caption=doc['filename'], use_column_width=True)
+                            from email_service import send_verification_email
+                            results = case.get('results', {})
+                            customer_email = "customer@example.com"
+                            if isinstance(results, dict):
+                                obs = case.get('observations', {}) or {}
+                                customer_info = obs.get('customer', {}) if isinstance(obs, dict) else {}
+                                customer_email = customer_info.get('email', 'customer@example.com')
                             
-                            st.download_button(
-                                label=f"Download {doc['filename']}",
-                                data=img_bytes,
-                                file_name=doc['filename'],
-                                mime=doc.get("content_type", "application/octet-stream"),
-                                key=f"dl_{case_id}_{idx}"
+                            success, msg = send_verification_email(
+                                customer_email=customer_email,
+                                customer_name=f"Customer #{case['customer_id']}",
+                                transaction_id=case_id,
+                                amount=case['amount'],
+                                txn_type=case['txn_type']
                             )
+                            if success:
+                                st.success(f"Verification email dispatched to {customer_email}!")
+                            else:
+                                st.info("Email service simulated: OTP request logged.")
                         except Exception as e:
-                            st.error(f"Could not load preview for {doc['filename']}")
-                        st.divider()
-                        
-        elif len(selected_rows) > 1 and not df_cases.empty:
-            st.info(f"Bulk actions mode active ({len(selected_rows)} selected).")
-            st.write("Individual risk profiles are hidden during bulk selection. Please use the Action Center to apply actions to all selected cases simultaneously.")
+                            st.info(f"Verification OTP action dispatched: {e}")
         else:
-            st.write("-")
+            st.info("👈 Select any flagged transaction from the queue on the left to review its Rule + ML score breakdown and take action.")

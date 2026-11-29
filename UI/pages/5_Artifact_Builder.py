@@ -5,32 +5,76 @@ import os
 import uuid
 
 # Page Configuration
-st.set_page_config(page_title="Artifact Builder", page_icon="🧩", layout="wide")
+st.set_page_config(page_title="Feature Builder", page_icon="⚡", layout="wide")
 
-# Custom CSS matching Drona Pay dark theme
+# Custom Styling (matching our clean, dark theme)
 st.markdown("""
 <style>
     .stApp {
-        background-color: #12141c;
+        background-color: #0e1117;
         color: #F0F6FC;
-    }
-    .st-emotion-cache-1wmy9hl {
-        background-color: #1e212f !important;
-        border: 1px solid #30363d !important;
-        border-radius: 8px !important;
-        padding: 16px !important;
     }
     .main-header {
         font-size: 24px;
-        font-weight: 600;
-        margin-bottom: 20px;
+        font-weight: 700;
+        margin-bottom: 4px;
         color: #fff;
+    }
+    .sub-header {
+        font-size: 13px;
+        color: #8b949e;
+        margin-bottom: 24px;
+    }
+    .feature-card {
+        background-color: #161b22;
+        border: 1px solid #30363d;
+        border-radius: 8px;
+        padding: 12px 14px;
+        margin-bottom: 10px;
+    }
+    .feature-name {
+        font-size: 14px;
+        font-weight: 600;
+        color: #a5b4fc;
+        font-family: ui-monospace, monospace;
+    }
+    .feature-meta {
+        font-size: 12px;
+        color: #8b949e;
+        margin-top: 4px;
+    }
+    .preview-box {
+        background-color: #11141c;
+        border: 1px solid #2a3142;
+        border-radius: 8px;
+        padding: 16px;
+        margin: 16px 0;
+    }
+    .preview-title {
+        font-size: 11px;
+        font-weight: 700;
+        color: #64748b;
+        text-transform: uppercase;
+        letter-spacing: 0.5px;
+        margin-bottom: 8px;
+    }
+    .preview-var {
+        font-size: 18px;
+        font-weight: 700;
+        color: #a5b4fc;
+        font-family: ui-monospace, monospace;
+    }
+    .preview-desc {
+        font-size: 12px;
+        color: #94a3b8;
+        margin-top: 6px;
     }
     div[data-testid="stButton"] button {
         background-color: #4f46e5 !important;
         color: white !important;
         border: none !important;
-        font-weight: bold !important;
+        font-weight: 600 !important;
+        border-radius: 6px !important;
     }
     div[data-testid="stButton"] button:hover {
         background-color: #4338ca !important;
@@ -38,8 +82,8 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-st.markdown("<div class='main-header'>Dynamic Artifact Builder</div>", unsafe_allow_html=True)
-st.markdown("Create custom time-window aggregations on the fly. These artifacts are computed instantly and injected into JSONLogic as variables (e.g., `{\"var\": \"your_artifact_name\"}`).")
+st.markdown("<div class='main-header'>Feature Builder</div>", unsafe_allow_html=True)
+st.markdown("<div class='sub-header'>Create custom time-window aggregations across customer transaction history for ML model training and scoring.</div>", unsafe_allow_html=True)
 
 @st.cache_resource
 def get_engine():
@@ -47,82 +91,166 @@ def get_engine():
 
 engine = get_engine()
 
-# Fetch Artifacts
-def get_artifacts():
+# Fetch Defined Features
+def get_features():
     with engine.connect() as conn:
         try:
-            df = pd.read_sql("SELECT * FROM artifacts ORDER BY created_at DESC", conn)
-            return df
+            return pd.read_sql("SELECT * FROM artifacts ORDER BY created_at DESC", conn)
         except Exception:
             return pd.DataFrame()
 
-df_arts = get_artifacts()
+df_features = get_features()
 
-col_left, col_right = st.columns([1, 2])
+col_left, col_right = st.columns([1, 1.6])
 
+# ==================== LEFT PANEL: DEFINED FEATURES ====================
 with col_left:
-    with st.container(height=600, border=True):
-        st.markdown("#### Existing Artifacts")
-        if df_arts.empty:
-            st.info("No custom artifacts found.")
-        else:
-            for idx, row in df_arts.iterrows():
+    with st.container(height=650, border=True):
+        st.markdown("#### Defined Features")
+        
+        # Hardcoded default model features
+        core_features = [
+            {"name": "last7days_txn_count", "desc": "Count · Transaction Count · Last 7 Days"},
+            {"name": "last7days_amount_avg", "desc": "Average · Transaction Amount · Last 7 Days"},
+            {"name": "last7days_amount_sum", "desc": "Sum · Transaction Amount · Last 7 Days"},
+            {"name": "last30days_txn_count", "desc": "Count · Transaction Count · Last 30 Days"},
+            {"name": "last30days_amount_avg", "desc": "Average · Transaction Amount · Last 30 Days"},
+            {"name": "last30days_amount_sum", "desc": "Sum · Transaction Amount · Last 30 Days"},
+            {"name": "last90days_txn_count", "desc": "Count · Transaction Count · Last 90 Days"},
+            {"name": "last90days_amount_avg", "desc": "Average · Transaction Amount · Last 90 Days"}
+        ]
+        
+        # Display custom defined features first
+        if not df_features.empty:
+            for idx, row in df_features.iterrows():
+                days_label = int(row['lookback_hours'] / 24.0) if row['lookback_hours'] >= 24 else f"{row['lookback_hours']}h"
                 c1, c2 = st.columns([3, 1])
                 with c1:
-                    st.markdown(f"**{row['name']}**")
-                    st.caption(f"{row['aggregation']} of amount over last {row['lookback_hours']} hours.")
+                    st.markdown(f"**`{row['name']}`**")
+                    st.caption(f"{row['description'] or row['aggregation']} (Last {days_label} days)")
                 with c2:
                     with st.popover("Delete"):
-                        st.write("Are you sure?")
-                        if st.button("Confirm", key=f"conf_{row['id']}", type="primary"):
+                        st.write("Delete this feature?")
+                        if st.button("Confirm", key=f"del_{row['id']}", type="primary"):
                             try:
                                 with engine.begin() as conn:
                                     conn.execute(text("DELETE FROM artifacts WHERE id = :id"), {"id": row['id']})
                                 st.rerun()
                             except Exception as e:
-                                st.error(f"Error deleting: {e}")
+                                st.error(f"Error: {e}")
                 st.divider()
-
-with col_right:
-    with st.container(height=600, border=True):
-        st.markdown("#### Create New Artifact")
         
-        with st.form("new_artifact_form"):
-            art_name = st.text_input("Artifact Name", placeholder="e.g., txn_count_1hr", help="Use lowercase with underscores. This will be the exact variable name in JSONLogic.")
-            art_desc = st.text_input("Description", placeholder="e.g., Total transaction count in the last 1 hour.")
-            
-            c1, c2, c3 = st.columns([2, 1, 1])
-            with c1:
-                agg = st.selectbox("Aggregation Type", ["COUNT", "SUM", "AVG", "MAX"])
-            with c2:
-                time_unit = st.selectbox("Time Unit", ["Hours", "Days"])
-            with c3:
-                lookback_val = st.number_input("Lookback Value", min_value=0.1, max_value=2160.0, value=1.0, step=1.0)
+        # Display Core Features
+        st.caption("CORE BASELINE FEATURES")
+        for cf in core_features:
+            st.markdown(f"**`{cf['name']}`**")
+            st.caption(cf['desc'])
+            st.divider()
+
+# ==================== RIGHT PANEL: DEFINE NEW FEATURE ====================
+with col_right:
+    with st.container(height=650, border=True):
+        st.markdown("#### Define New Feature")
+        
+        metric_map = {
+            "Transaction Amount": {
+                "metric_key": "amount",
+                "aggs": ["Average", "Sum", "Maximum", "Minimum", "Standard Deviation"],
+                "agg_keys": {"Average": "avg", "Sum": "sum", "Maximum": "max", "Minimum": "min", "Standard Deviation": "std"}
+            },
+            "Transaction Count": {
+                "metric_key": "txn_count",
+                "aggs": ["Count"],
+                "agg_keys": {"Count": "count"}
+            },
+            "Distinct Merchants": {
+                "metric_key": "distinct_merchants",
+                "aggs": ["Distinct Count"],
+                "agg_keys": {"Distinct Count": "count"}
+            },
+            "Distinct Merchant Categories": {
+                "metric_key": "distinct_categories",
+                "aggs": ["Distinct Count"],
+                "agg_keys": {"Distinct Count": "count"}
+            },
+            "VPN Transactions": {
+                "metric_key": "vpn_txn",
+                "aggs": ["Count"],
+                "agg_keys": {"Count": "count"}
+            },
+            "International Transactions": {
+                "metric_key": "international_txn",
+                "aggs": ["Count"],
+                "agg_keys": {"Count": "count"}
+            }
+        }
+        
+        c1, c2, c3 = st.columns([1, 1.4, 1.2])
+        with c1:
+            days = st.number_input("Time Window (Days)", min_value=1, max_value=365, value=10, step=1)
+        with c2:
+            selected_metric_label = st.selectbox("Target Metric", list(metric_map.keys()))
+        
+        metric_cfg = metric_map[selected_metric_label]
+        with c3:
+            selected_agg = st.selectbox(
+                "Aggregation",
+                metric_cfg["aggs"],
+                disabled=(len(metric_cfg["aggs"]) == 1)
+            )
+        
+        # Build dynamic variable name and description
+        agg_key = metric_cfg["agg_keys"][selected_agg]
+        metric_key = metric_cfg["metric_key"]
+        
+        if metric_key == "amount":
+            var_name = f"last{days}days_amount_{agg_key}"
+            desc = f"{selected_agg} of transaction amount over the last {days} days for each customer."
+        elif metric_key == "txn_count":
+            var_name = f"last{days}days_txn_count"
+            desc = f"Total number of transactions over the last {days} days for each customer."
+        elif metric_key == "distinct_merchants":
+            var_name = f"last{days}days_distinct_merchants_count"
+            desc = f"Number of distinct merchants visited over the last {days} days for each customer."
+        elif metric_key == "distinct_categories":
+            var_name = f"last{days}days_distinct_categories_count"
+            desc = f"Number of distinct merchant categories transacted in over the last {days} days for each customer."
+        elif metric_key == "vpn_txn":
+            var_name = f"last{days}days_vpn_txn_count"
+            desc = f"Number of transactions with active VPN over the last {days} days for each customer."
+        elif metric_key == "international_txn":
+            var_name = f"last{days}days_international_txn_count"
+            desc = f"Number of international cross-border transactions over the last {days} days for each customer."
+
+        st.markdown(f"""
+        <div class='preview-box'>
+            <div class='preview-title'>Generated Feature Name</div>
+            <div class='preview-var'>{var_name}</div>
+            <div class='preview-desc'>{desc}</div>
+        </div>
+        """, unsafe_allow_html=True)
+        
+        st.info("Features defined here are automatically evaluated in `ml_features/observations.py` during live scoring and included when retraining continuous XGBoost models.")
+        
+        if st.button("Save Feature", type="primary", use_container_width=True):
+            try:
+                new_id = str(uuid.uuid4())
+                lookback_hours = float(days * 24.0)
+                db_agg = "COUNT" if agg_key == "count" else agg_key.upper()
                 
-            st.info("Note: All aggregations currently compute across the transaction `amount` column.")
-                
-            submitted = st.form_submit_button("Create Artifact")
-            if submitted:
-                final_lookback_hours = lookback_val if time_unit == "Hours" else lookback_val * 24.0
-                
-                if not art_name:
-                    st.error("Artifact name is required.")
-                else:
-                    try:
-                        new_id = str(uuid.uuid4())
-                        with engine.begin() as conn:
-                            query = text("""
-                                INSERT INTO artifacts (id, name, description, lookback_hours, aggregation)
-                                VALUES (:id, :name, :description, :lookback_hours, :aggregation)
-                            """)
-                            conn.execute(query, {
-                                "id": new_id,
-                                "name": art_name.replace(" ", "_").lower(),
-                                "description": art_desc,
-                                "lookback_hours": final_lookback_hours,
-                                "aggregation": agg
-                            })
-                        st.success(f"Artifact '{art_name}' successfully created and active in the engine!")
-                        st.rerun()
-                    except Exception as e:
-                        st.error(f"Failed to create artifact. It may already exist. Error: {e}")
+                with engine.begin() as conn:
+                    query = text("""
+                        INSERT INTO artifacts (id, name, description, lookback_hours, aggregation)
+                        VALUES (:id, :name, :description, :lookback_hours, :aggregation)
+                    """)
+                    conn.execute(query, {
+                        "id": new_id,
+                        "name": var_name,
+                        "description": desc,
+                        "lookback_hours": lookback_hours,
+                        "aggregation": db_agg
+                    })
+                st.success(f"Feature `{var_name}` successfully created and active in the system!")
+                st.rerun()
+            except Exception as e:
+                st.error(f"Failed to create feature (it may already exist): {e}")

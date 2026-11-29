@@ -36,7 +36,7 @@ DEFAULT_FEATURE_COLS = [
     'p90d_txn_count', 'p90d_avg_amount'
 ]
 
-DECISION_THRESHOLD = 0.20
+DECISION_THRESHOLD = 0.30
 ml_artifacts: Dict[str, Any] = {}
 
 
@@ -108,6 +108,17 @@ def reload_model():
     load_ml_artifacts()
     return {"status": "success", "message": "Model and features reloaded dynamically."}
 
+@app.post("/compute_features")
+def compute_features():
+    """Triggers the separate Feature / Profiles Computation Pipeline and writes to 'features' table."""
+    try:
+        from app.compute_features import compute_and_save_features
+        summary = compute_and_save_features()
+        return {"status": "success", "message": "Features and profiles computed and saved to 'features' table.", "summary": summary}
+    except Exception as e:
+        logger.error(traceback.format_exc())
+        raise HTTPException(status_code=500, detail=str(e))
+
 @app.post("/retrain_model")
 def retrain_model():
     """Triggers the XGBoost retraining pipeline locally inside the API container."""
@@ -149,16 +160,14 @@ class CustomerRequest(BaseModel):
     email: str
     phone_number: str
     date_of_birth: date
-    primary_city: str
-    primary_state: str
-    persona_type: str
-    usual_login_device: str
-    is_vpn_user: Optional[bool] = False
+    city: str
+    state: str
 
 class TransactionRequest(BaseModel):
     customer_id: int
     amount: float
     txn_type: str
+    merchant : str
     merchant_category: str
     is_active_vpn: Optional[bool] = False
     is_international: Optional[bool] = False
@@ -193,11 +202,8 @@ def create_customer(cust: CustomerRequest, db: Session = Depends(get_db)):
         email=cust.email,
         phone_number=cust.phone_number,
         date_of_birth=cust.date_of_birth,
-        primary_city=cust.primary_city,
-        primary_state=cust.primary_state,
-        persona_type=cust.persona_type,
-        usual_login_device=cust.usual_login_device,
-        is_vpn_user=cust.is_vpn_user
+        city=cust.city,
+        state=cust.state
     )
     db.add(db_cust)
     db.commit()
@@ -207,7 +213,8 @@ def create_customer(cust: CustomerRequest, db: Session = Depends(get_db)):
         "customer_id": db_cust.id,
         "first_name": db_cust.first_name,
         "last_name": db_cust.last_name,
-        "persona_type": db_cust.persona_type
+        "city": db_cust.city,
+        "state": db_cust.state
     }
 
 
@@ -246,7 +253,7 @@ def create_transaction(txn: TransactionRequest, db: Session = Depends(get_db)):
     db_txn = models.Transaction(
         customer_id=txn.customer_id,
         amount=txn.amount,
-        merchant=f"Merchant_{txn.txn_type}",
+        merchant=txn.merchant,
         txn_type=txn.txn_type,
         merchant_category=txn.merchant_category,
         is_active_vpn=txn.is_active_vpn,
@@ -359,11 +366,25 @@ def score_transaction(txn: TransactionRequest, db: Session = Depends(get_db)):
     else:
         logger.warning(f"⚠️ Skipping ML Scoring: Model loaded={ml_model is not None}, Dict snapshot={isinstance(observations, dict)}")
 
-    # 3. Compute Max Risk & Final Decision Action
+    # 3. Compute Max Risk & Final Decision Action via Corroborated Hybrid Arbitration
     normalized_rule_score = min(max_rule_score / 100.0, 1.0) if max_rule_score > 1.0 else max_rule_score
-    unified_score = round(max(normalized_rule_score, ml_score), 4)
 
-    if max_rule_score >= 100 or unified_score >= 0.70:
+    # Distinguish deterministic hard rules from soft contextual rules (e.g. Late Night, Night Owl VPN)
+    # Hard rules: velocity amount >= 50k, international high limit, or high risk category with high velocity
+    HARD_RULES = {"Velocity_Amount", "International_High_Limit", "High_Value_Risky_Category"}
+    has_hard_rule = any(r.get("name") in HARD_RULES for r in triggered_rules)
+
+    if has_hard_rule or max_rule_score >= 80:
+        # Hard rules strictly override and block
+        unified_score = round(max(normalized_rule_score, ml_score), 4)
+    elif normalized_rule_score >= DECISION_THRESHOLD and ml_score >= 0.15:
+        # Soft rule corroborated by ML behavioral suspicion
+        unified_score = round(max(normalized_rule_score, ml_score), 4)
+    else:
+        # Soft rule without ML confirmation: ML overrides to protect genuine customers from false alarms
+        unified_score = round(ml_score, 4)
+
+    if max_rule_score >= 100 or unified_score >= 0.70 or (has_hard_rule and unified_score >= 0.50):
         final_action = "BLOCK"
         final_risk_level = "HIGH"
     elif unified_score >= DECISION_THRESHOLD:
@@ -387,7 +408,7 @@ def score_transaction(txn: TransactionRequest, db: Session = Depends(get_db)):
     new_test_score = models.TransactionScore(
         customer_id=txn.customer_id,
         amount=txn.amount,
-        merchant=f"Merchant_{txn.txn_type}",
+        merchant=txn.merchant,
         txn_type=txn.txn_type,
         merchant_category=txn.merchant_category,
         transaction_date=txn_time,

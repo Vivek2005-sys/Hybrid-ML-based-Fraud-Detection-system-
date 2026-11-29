@@ -23,20 +23,20 @@ history_page = st.Page(
 
 case_page = st.Page(
     "pages/3_Case_Management.py",
-    title="Case Management",
-    icon="🔍"
+    title="Investigation Desk",
+    icon="🚨"
 )
 
 rules_page = st.Page(
     "pages/4_Rule_Configurator.py",
-    title="Rule Configurator",
-    icon="⚙️"
+    title="Rules",
+    icon="⚡"
 )
 
 artifacts_page = st.Page(
     "pages/5_Artifact_Builder.py",
-    title="Artifact Builder",
-    icon="🧩"
+    title="Feature Builder",
+    icon="🧮"
 )
 
 models_page = st.Page(
