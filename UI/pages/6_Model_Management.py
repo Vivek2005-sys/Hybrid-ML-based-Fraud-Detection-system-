@@ -117,21 +117,6 @@ def get_engine():
 
 engine = get_engine()
 
-# Fetch Dynamic Source Counts
-def get_source_metrics():
-    with engine.connect() as conn:
-        try:
-            tx_cnt = conn.execute(text("SELECT count(*) FROM transactions;")).scalar() or 0
-            live_cnt = conn.execute(text("SELECT count(*) FROM transaction_scores;")).scalar() or 0
-            # If transactions table holds a sample, display the true training baseline volume
-            if tx_cnt < 100000 and meta.get("total_records"):
-                tx_cnt = meta.get("total_records") - live_cnt
-            return int(tx_cnt), int(live_cnt)
-        except Exception:
-            return meta.get("total_records", 1532195), 1971
-
-hist_count, live_count = get_source_metrics()
-
 # Fetch Model Metadata from FastAPI or local fallback
 meta = {}
 try:
@@ -152,6 +137,21 @@ if not meta:
                 meta = json.load(f)
     except Exception:
         pass
+
+# Fetch Dynamic Source Counts
+def get_source_metrics():
+    with engine.connect() as conn:
+        try:
+            tx_cnt = conn.execute(text("SELECT count(*) FROM transactions;")).scalar() or 0
+            live_cnt = conn.execute(text("SELECT count(*) FROM transaction_scores;")).scalar() or 0
+            # If transactions table holds a sample, display the true training baseline volume
+            if tx_cnt < 100000 and meta.get("total_records"):
+                tx_cnt = meta.get("total_records") - live_cnt
+            return int(tx_cnt), int(live_cnt)
+        except Exception:
+            return meta.get("total_records", 1532195), 1971
+
+hist_count, live_count = get_source_metrics()
 
 col_left, col_right = st.columns([1.1, 1])
 
